@@ -60,6 +60,12 @@ internal static partial class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool GetWindowRect(nint hWnd, out RECT rect);
 
+    public const uint SWP_NOSIZE = 0x1, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10;
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool SetWindowPos(nint hWnd, nint hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
+
     [StructLayout(LayoutKind.Sequential)]
     public struct MONITORINFO
     {
@@ -82,12 +88,13 @@ internal static partial class NativeMethods
     /// Has the compositor blur whatever is behind the window, the effect behind the Windows taskbar.
     /// The API is undocumented but has been stable since Windows 10.
     /// </summary>
-    public static unsafe bool EnableBackdropBlur(nint hWnd)
+    public static unsafe bool EnableBackdropBlur(nint hWnd, bool enable = true)
     {
         const int WCA_ACCENT_POLICY = 19;
+        const int ACCENT_DISABLED = 0;
         const int ACCENT_ENABLE_BLURBEHIND = 3;
 
-        var accent = new AccentPolicy { AccentState = ACCENT_ENABLE_BLURBEHIND };
+        var accent = new AccentPolicy { AccentState = enable ? ACCENT_ENABLE_BLURBEHIND : ACCENT_DISABLED };
         var data = new WindowCompositionAttributeData
         {
             Attribute = WCA_ACCENT_POLICY,
@@ -115,11 +122,11 @@ internal static partial class NativeMethods
     }
 
     /// <summary>Asks Windows 11 to round the window's corners; DWM clips everything it draws, blur included.</summary>
-    public static bool RequestRoundedCorners(nint hWnd)
+    public static bool RequestRoundedCorners(nint hWnd, bool round = true)
     {
         const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
-        var round = 2; // DWMWCP_ROUND
-        return DwmSetWindowAttribute(hWnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int)) == 0;
+        var preference = round ? 2 : 1; // DWMWCP_ROUND : DWMWCP_DONOTROUND
+        return DwmSetWindowAttribute(hWnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref preference, sizeof(int)) == 0;
     }
 
     /// <summary>Removes the thin outline Windows 11 draws around windows.</summary>

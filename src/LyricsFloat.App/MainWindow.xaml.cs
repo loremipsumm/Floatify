@@ -78,6 +78,9 @@ public partial class MainWindow : Window
     private MediaPlaybackAutoRepeatMode? _repeat;
     private bool _hasArtwork;
     private readonly DispatcherTimer _saveSoon = new() { Interval = TimeSpan.FromMilliseconds(400) };
+    // WPF reports MouseLeave as soon as the cursor reaches the resize border (non-client area), so hover-out
+    // waits until the real cursor has left the window rect and no resize is running.
+    private readonly DispatcherTimer _hoverOutCheck = new() { Interval = TimeSpan.FromMilliseconds(150) };
     private int _artworkVersion;
     private TrackInfo? _track;
     private LyricsTimeline? _timeline;
@@ -151,7 +154,7 @@ public partial class MainWindow : Window
             Left = left;
             Top = top;
         }
-        ApplyTransparency();
+        ApplyTheme();
         ApplyTextSize();
         TransparencySlider.Value = settings.Transparency * 100;
         TextSizeSlider.Value = settings.TextSize;
@@ -171,6 +174,7 @@ public partial class MainWindow : Window
 
         _resumeFollow.Tick += (_, _) => ResumeFollow();
         _renderTimer.Tick += (_, _) => Render();
+        _hoverOutCheck.Tick += (_, _) => CheckHoverOut();
         // The karaoke sweep and progress bar move every frame; line changes stay on the slower render tick.
         CompositionTarget.Rendering += OnFrame;
         _watcher.Updated += snapshot => Dispatcher.InvokeAsync(() => OnSnapshot(snapshot));
@@ -193,7 +197,7 @@ public partial class MainWindow : Window
             _settings.Save();
             ApplyWindowStyles();
             Toolbar.Visibility = Visibility.Collapsed;
-            if (value) ShowChrome(false);
+            if (value) { _hoverOutCheck.Stop(); ShowChrome(false); }
             LockIndicator.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
             if (value) ShowHint("Locked", "Hover over the lyrics to unlock", 4);
             else _hintUntil = default;
@@ -213,10 +217,21 @@ public partial class MainWindow : Window
         }
     }
 
+    public string Theme
+    {
+        get => _settings.Theme;
+        set
+        {
+            _settings.Theme = value;
+            _settings.Save();
+            ApplyTheme();
+        }
+    }
+
     // Both the dark material and the artwork backdrop thin out as transparency rises, but never vanish:
     // a little dark tint always remains so white lyrics stay readable over bright windows.
     private double MaterialOpacityTarget => 0.25 + 0.67 * (1 - _settings.Transparency);
-    private double BackdropOpacityTarget => 0.12 + 0.68 * (1 - _settings.Transparency);
+    private double BackdropOpacityTarget => _settings.LyricsOnly ? 0 : 0.12 + 0.68 * (1 - _settings.Transparency);
 
     private double CurrentOffset => _track is null ? 0 : _settings.TrackOffsets.GetValueOrDefault(_track.Key);
 
@@ -340,12 +355,18 @@ public partial class MainWindow : Window
         _syncingSwitches = true;
         AutoHideSwitch.IsChecked = _settings.AutoHide;
         StartupSwitch.IsChecked = AutoStart.Enabled;
+        (_settings.LyricsOnly ? LyricsOnlyThemeOption : GlassThemeOption).IsChecked = true;
         _syncingSwitches = false;
     }
 
     private void OnAutoHideSwitch(object sender, RoutedEventArgs e)
     {
         if (!_syncingSwitches) AutoHide = AutoHideSwitch.IsChecked == true;
+    }
+
+    private void OnThemeChoice(object sender, RoutedEventArgs e)
+    {
+        if (!_syncingSwitches && IsInitialized) Theme = (string)((FrameworkElement)sender).Tag;
     }
 
     private void OnStartupSwitch(object sender, RoutedEventArgs e)
@@ -721,7 +742,7 @@ public partial class MainWindow : Window
                 TextWrapping = TextWrapping.Wrap,
                 RenderTransformOrigin = new Point(0, 0.5), // left-aligned, so lines grow from their left edge
                 RenderTransform = new ScaleTransform(InactiveScale, InactiveScale),
-                Effect = new System.Windows.Media.Effects.BlurEffect(),
+                Effect = LineEffect(),
             };
             // Each line is a soft hover target; clicking it seeks there.
             var item = new Border
@@ -745,6 +766,12 @@ public partial class MainWindow : Window
         LinesPanel.Width = LyricsArea.ActualWidth;
         LyricsArea.UpdateLayout();
     }
+
+    // Glass: a blur that StyleLines animates on inactive lines. Lyrics only: a tight dark shadow that acts as an
+    // outline. It sits per line because one effect on the whole (very tall) lyrics list renders nothing.
+    private System.Windows.Media.Effects.Effect LineEffect() => _settings.LyricsOnly
+        ? new System.Windows.Media.Effects.DropShadowEffect { Color = Colors.Black, BlurRadius = 3, ShadowDepth = 0, Opacity = 1 }
+        : new System.Windows.Media.Effects.BlurEffect { Radius = 0 };
 
     private void ApplyLineMetrics()
     {
@@ -774,25 +801,28 @@ public partial class MainWindow : Window
 
             // Upcoming lines read more clearly than ones already sung, but stay dimmer than the current line.
             var upcoming = i > current;
+            // Without a card behind them, inactive lines must stay legible on any backdrop: dim less, never blur.
+            var bare = _settings.LyricsOnly;
             var opacity = distance == 0 ? 1
                 : _manualScroll ? 0.6 // browsing: every line readable, the sung one still brightest
+                : bare ? (upcoming ? Math.Max(0.5, 0.75 - 0.08 * (distance - 1)) : Math.Max(0.45, 0.55 - 0.05 * (distance - 1)))
                 : upcoming ? Math.Max(0.22, 0.65 - 0.1 * (distance - 1))
                 : Math.Max(0.1, 0.35 - 0.07 * (distance - 1));
-            var blur = distance == 0 || _manualScroll ? 0
+            var blur = distance == 0 || _manualScroll || bare ? 0
                 : upcoming ? Math.Min(4, 0.8 + 0.9 * (distance - 1))
                 : Math.Min(5, 1.5 + 1.1 * (distance - 1));
             var scale = distance == 0 ? 1 : InactiveScale;
-            var effect = (System.Windows.Media.Effects.BlurEffect)text.Effect;
+            var effect = text.Effect as System.Windows.Media.Effects.BlurEffect; // null in the "Lyrics only" theme
             var transform = (ScaleTransform)text.RenderTransform;
 
             if (!animate || item.Visibility != Visibility.Visible)
             {
                 text.BeginAnimation(OpacityProperty, null);
-                effect.BeginAnimation(System.Windows.Media.Effects.BlurEffect.RadiusProperty, null);
+                effect?.BeginAnimation(System.Windows.Media.Effects.BlurEffect.RadiusProperty, null);
                 transform.BeginAnimation(ScaleTransform.ScaleXProperty, null);
                 transform.BeginAnimation(ScaleTransform.ScaleYProperty, null);
                 text.Opacity = opacity;
-                effect.Radius = blur;
+                if (effect is not null) effect.Radius = blur;
                 transform.ScaleX = transform.ScaleY = scale;
                 continue;
             }
@@ -800,7 +830,7 @@ public partial class MainWindow : Window
             // Lines react a beat apart, rippling outward from the current one.
             var delay = TimeSpan.FromMilliseconds(30 * Math.Min(distance, 6));
             text.BeginAnimation(OpacityProperty, new DoubleAnimation(opacity, duration) { EasingFunction = Ease, BeginTime = delay });
-            effect.BeginAnimation(System.Windows.Media.Effects.BlurEffect.RadiusProperty,
+            effect?.BeginAnimation(System.Windows.Media.Effects.BlurEffect.RadiusProperty,
                 new DoubleAnimation(blur, duration) { EasingFunction = Ease, BeginTime = delay });
             var grow = new DoubleAnimation(scale, duration) { EasingFunction = Spring, BeginTime = delay };
             transform.BeginAnimation(ScaleTransform.ScaleXProperty, grow);
@@ -960,13 +990,15 @@ public partial class MainWindow : Window
     /// <summary>Fades the header and scrubber in on hover and out again, leaving only the lyrics.</summary>
     private void ShowChrome(bool visible)
     {
+        _chromeVisible = visible;
+        FadeLyricsUnderHeader();
         if (visible) PrevButton.IsEnabled = NextButton.IsEnabled = _canSkip;
         SetFooterOpen(visible); // the footer is revealed and hidden by the window growing and shrinking
 
         // Appear promptly (ease-out), leave a little more slowly.
         var fade = TimeSpan.FromMilliseconds(visible ? 180 : 320);
         IEasingFunction ease = visible ? new QuadraticEase { EasingMode = EasingMode.EaseOut } : Ease;
-        foreach (var part in new UIElement[] { HeaderRow, TopScrim })
+        foreach (var part in new UIElement[] { HeaderRow, TopScrim, HeaderBacking })
             part.BeginAnimation(OpacityProperty, new DoubleAnimation(visible ? 1 : 0, fade) { EasingFunction = ease });
     }
 
@@ -1208,14 +1240,58 @@ public partial class MainWindow : Window
     /// </summary>
     private void ApplyBackdropBlur()
     {
-        if (_hwnd != 0 && !NativeMethods.EnableBackdropBlur(_hwnd)) Log.Info("Backdrop blur is not available on this system");
-        if (_hwnd != 0 && !NativeMethods.RequestRoundedCorners(_hwnd)) Log.Info("Rounded corners are not available on this system");
-        if (_hwnd != 0) NativeMethods.HideWindowBorder(_hwnd);
+        if (_hwnd == 0) return;
+        var glass = !_settings.LyricsOnly; // "Lyrics only" turns blur and corner rounding off: nothing but text shows
+        if (!NativeMethods.EnableBackdropBlur(_hwnd, glass) && glass) Log.Info("Backdrop blur is not available on this system");
+        if (!NativeMethods.RequestRoundedCorners(_hwnd, glass) && glass) Log.Info("Rounded corners are not available on this system");
+        NativeMethods.HideWindowBorder(_hwnd);
+    }
+
+    private bool _chromeVisible;
+    private static readonly System.Windows.Media.Effects.Effect ChromeShadow = CreateChromeShadow();
+
+    private static System.Windows.Media.Effects.Effect CreateChromeShadow()
+    {
+        var shadow = new System.Windows.Media.Effects.DropShadowEffect { Color = Colors.Black, BlurRadius = 8, ShadowDepth = 0, Opacity = 0.85 };
+        shadow.Freeze();
+        return shadow;
+    }
+
+    /// <summary>"Lyrics only" has no scrim over the lyrics, so its fade moves down to keep them clear of the shown header.</summary>
+    private void FadeLyricsUnderHeader()
+    {
+        var height = LyricsFade.ActualHeight;
+        var clear = _settings.LyricsOnly && _chromeVisible && height > 0;
+        var headerBottom = clear ? HeaderRow.TranslatePoint(new Point(0, HeaderRow.ActualHeight), LyricsFade).Y : 0;
+        var fade = TimeSpan.FromMilliseconds(_chromeVisible ? 180 : 320);
+        LyricsFadeClear.BeginAnimation(GradientStop.OffsetProperty, new DoubleAnimation(clear ? headerBottom / height : 0, fade) { EasingFunction = Ease });
+        LyricsFadeSolid.BeginAnimation(GradientStop.OffsetProperty, new DoubleAnimation(clear ? (headerBottom + 12) / height : 0.08, fade) { EasingFunction = Ease });
+    }
+
+    /// <summary>Switches between the glass card and bare, outlined lyrics; applies live.</summary>
+    private void ApplyTheme()
+    {
+        var bare = _settings.LyricsOnly;
+        ApplyBackdropBlur();
+        Sheen.Visibility = TopScrim.Visibility = TransparencySection.Visibility = bare ? Visibility.Collapsed : Visibility.Visible;
+        HeaderBacking.Visibility = FooterBacking.Visibility = bare ? Visibility.Visible : Visibility.Collapsed;
+        HeaderRow.Effect = FooterControls.Effect = FooterScrub.Effect = bare ? ChromeShadow : null;
+        FadeLyricsUnderHeader();
+
+        // Bare text gets a stronger soft glow, plus a tight dark edge per line (see LineEffect).
+        LyricsShadow.BlurRadius = bare ? 8 : 14;
+        LyricsShadow.Opacity = bare ? 0.85 : 0.55;
+        foreach (Border item in LinesPanel.Children) ((TextBlock)item.Child).Effect = LineEffect();
+
+        ApplyTransparency();
+        if (_shownTimeline is not null) StyleLines(_shownIndex, animate: false);
     }
 
     private void ApplyTransparency()
     {
-        MaterialBrush.Opacity = MaterialOpacityTarget;
+        // Alpha 1, not 0: fully clear pixels of a layered window would let clicks fall through.
+        MaterialBrush.Color = _settings.LyricsOnly ? Color.FromArgb(1, 0, 0, 0) : Color.FromRgb(0x12, 0x12, 0x14);
+        MaterialBrush.Opacity = _settings.LyricsOnly ? 1 : MaterialOpacityTarget;
         ArtBackdrop.BeginAnimation(OpacityProperty, null);
         ArtBackdrop.Opacity = _hasArtwork ? BackdropOpacityTarget : 0;
         SetText(TransparencyText, $"{Math.Round(_settings.Transparency * 100)}%");
@@ -1333,11 +1409,8 @@ public partial class MainWindow : Window
                 _userSizing = true;
                 break;
 
-            case NativeMethods.WM_EXITSIZEMOVE: // end of a drag or resize
-                _userSizing = false;
-                if (!_footerAnimating) UpdateCardLayout(Height);
-                SaveBounds();
-                ApplyBackdropBlur();
+            case NativeMethods.WM_EXITSIZEMOVE: // end of a resize (drags use BeginWindowDrag)
+                EndSizeMove();
                 break;
 
             case NativeMethods.WM_HOTKEY:
@@ -1355,6 +1428,50 @@ public partial class MainWindow : Window
                 break;
         }
         return 0;
+    }
+
+    private void EndSizeMove()
+    {
+        _userSizing = false;
+        if (!_footerAnimating) UpdateCardLayout(Height);
+        SaveBounds();
+        ApplyBackdropBlur();
+        Dispatcher.BeginInvoke(FadeLyricsUnderHeader, DispatcherPriority.Background); // the wrapper's height may have changed
+    }
+
+    // Dragging moves the window itself instead of using DragMove: the system move loop brings Windows Snap,
+    // which pulls the window towards screen edges and other windows. Positions are in physical pixels, so the
+    // window follows the cursor exactly on every monitor and DPI.
+    private bool _dragging;
+    private NativeMethods.POINT _dragCursorStart, _dragWindowStart;
+
+    private void BeginWindowDrag()
+    {
+        if (_hwnd == 0 || !NativeMethods.GetCursorPos(out _dragCursorStart) || !NativeMethods.GetWindowRect(_hwnd, out var rect)) return;
+        _dragWindowStart = new NativeMethods.POINT { X = rect.Left, Y = rect.Top };
+        _dragging = _userSizing = true;
+        if (!CaptureMouse()) { _dragging = false; _userSizing = false; }
+    }
+
+    private void OnWindowDragMove(object sender, MouseEventArgs e)
+    {
+        if (!_dragging || !NativeMethods.GetCursorPos(out var cursor)) return;
+        NativeMethods.SetWindowPos(_hwnd, 0, _dragWindowStart.X + cursor.X - _dragCursorStart.X,
+            _dragWindowStart.Y + cursor.Y - _dragCursorStart.Y, 0, 0,
+            NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+        if (_growUp) _anchorTop = Top + _footerExtra; // a running footer animation must not pull the window back
+    }
+
+    private void OnWindowDragRelease(object sender, MouseButtonEventArgs e)
+    {
+        if (_dragging) ReleaseMouseCapture(); // OnWindowDragLost finishes the drag
+    }
+
+    private void OnWindowDragLost(object sender, MouseEventArgs e)
+    {
+        if (!_dragging) return;
+        _dragging = false;
+        EndSizeMove();
     }
 
     private void SaveBounds()
@@ -1386,17 +1503,18 @@ public partial class MainWindow : Window
         return ease;
     }
 
-    private void OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e) => DragMove();
+    private void OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e) => BeginWindowDrag();
 
     private void OnHeaderDrag(object sender, MouseButtonEventArgs e)
     {
         // The header sits over the lyrics list; take the press here so it never reaches a line below.
         e.Handled = true;
-        DragMove();
+        BeginWindowDrag();
     }
 
     private void OnMouseEnter(object sender, MouseEventArgs e)
     {
+        _hoverOutCheck.Stop();
         if (ClickThrough) return;
         ShowChrome(true);
     }
@@ -1404,8 +1522,24 @@ public partial class MainWindow : Window
     private void OnMouseLeave(object sender, MouseEventArgs e)
     {
         if (SettingsPopup.IsOpen) return;
+        _hoverOutCheck.Stop();
+        _hoverOutCheck.Start(); // the first check also acts as a short hover-out delay
+    }
+
+    private void CheckHoverOut()
+    {
+        if (IsMouseOver || SettingsPopup.IsOpen) { _hoverOutCheck.Stop(); return; }
+        if (_userSizing || CursorOverWindow()) return; // on the resize border or resizing: still hovering
+        _hoverOutCheck.Stop();
         ShowChrome(false);
         Toolbar.Visibility = Visibility.Collapsed;
+    }
+
+    private bool CursorOverWindow()
+    {
+        const int slack = 4; // physical pixels around the window that still count as over it
+        return _hwnd != 0 && NativeMethods.GetCursorPos(out var p) && NativeMethods.GetWindowRect(_hwnd, out var r)
+            && p.X >= r.Left - slack && p.X < r.Right + slack && p.Y >= r.Top - slack && p.Y < r.Bottom + slack;
     }
 
     private void OnOffsetDown(object sender, RoutedEventArgs e) => ChangeOffset(-OffsetStepNow());
@@ -1578,7 +1712,7 @@ public partial class MainWindow : Window
 
         _pressedLine.ReleaseMouseCapture();
         _pressedLine = null;
-        DragMove();
+        BeginWindowDrag();
     }
 
     private void OnLineRelease(object sender, MouseButtonEventArgs e)

@@ -10,6 +10,9 @@
         FontFamily="SF Pro Display, SF Pro Text, Segoe UI Variable Display, Segoe UI"
         UseLayoutRounding="True"
         MouseLeftButtonDown="OnMouseLeftButtonDown"
+        MouseMove="OnWindowDragMove"
+        MouseLeftButtonUp="OnWindowDragRelease"
+        LostMouseCapture="OnWindowDragLost"
         MouseEnter="OnMouseEnter"
         MouseLeave="OnMouseLeave"
         MouseWheel="OnLyricsWheel">
@@ -248,6 +251,29 @@
             </Setter>
         </Style>
 
+        <!-- Segmented control option, as in macOS: the chosen one sits on a lighter plate -->
+        <Style x:Key="Segment" TargetType="RadioButton">
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Bg" Height="24" CornerRadius="7" Background="Transparent">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bg" Property="Background" Value="#5C636366" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!-- Footer media buttons: drawn icons take their colour from the button's Foreground -->
         <SolidColorBrush x:Key="ModeOff" Color="#B3FFFFFF" />
         <SolidColorBrush x:Key="ModeOn" Color="#30D158" />
@@ -283,12 +309,13 @@
 
         <!-- Liquid glass: frosted desktop blur (enabled from code) under a dark tint that the
              transparency setting thins out, with light playing across the surface -->
+        <!-- In the "Lyrics only" theme this turns almost fully clear (alpha 1), which keeps the window clickable -->
         <Border CornerRadius="8">
             <Border.Background>
                 <SolidColorBrush x:Name="MaterialBrush" Color="#121214" Opacity="0.6" />
             </Border.Background>
         </Border>
-        <Border CornerRadius="8" IsHitTestVisible="False">
+        <Border x:Name="Sheen" CornerRadius="8" IsHitTestVisible="False">
             <Border.Background>
                 <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
                     <GradientStop Color="#2EFFFFFF" Offset="0" />
@@ -313,16 +340,16 @@
                  height allows (at least three); they fade out towards the top and bottom edges. -->
             <!-- The fade lives on this wrapper, not on the clipped list inside: a mask on the list itself
                  would be sized to the whole (much taller) list rather than the visible area. -->
-            <Border Grid.RowSpan="3" Margin="0,-14" Background="Transparent">
+            <Border x:Name="LyricsFade" Grid.RowSpan="3" Margin="0,-14" Background="Transparent">
                 <!-- A soft shadow keeps white lyrics legible over bright windows behind the glass.
                      It sits here, on the viewport-sized wrapper, so it is one cheap effect for all lines. -->
                 <Border.Effect>
-                    <DropShadowEffect Color="Black" BlurRadius="14" ShadowDepth="0" Opacity="0.55" />
+                    <DropShadowEffect x:Name="LyricsShadow" Color="Black" BlurRadius="14" ShadowDepth="0" Opacity="0.55" />
                 </Border.Effect>
                 <Border.OpacityMask>
                     <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                        <GradientStop Color="Transparent" Offset="0" />
-                        <GradientStop Color="Black" Offset="0.08" />
+                        <GradientStop x:Name="LyricsFadeClear" Color="Transparent" Offset="0" />
+                        <GradientStop x:Name="LyricsFadeSolid" Color="Black" Offset="0.08" />
                         <GradientStop Color="Black" Offset="0.92" />
                         <GradientStop Color="Transparent" Offset="1" />
                     </LinearGradientBrush>
@@ -375,6 +402,10 @@
                 </Border.Background>
             </Border>
 
+
+            <!-- "Lyrics only" theme: a faint tint behind the hover header; a soft shadow on its content does the rest -->
+            <Border x:Name="HeaderBacking" Grid.Row="0" Margin="-8,-4" CornerRadius="12" Background="#331C1C1E"
+                    Opacity="0" Visibility="Collapsed" IsHitTestVisible="False" />
 
             <!-- Appears while browsing the lyrics with the mouse wheel; returns to the line being sung -->
             <Border x:Name="FollowPill" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Bottom"
@@ -530,7 +561,11 @@
                 <RowDefinition Height="14" />
             </Grid.RowDefinitions>
 
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,12">
+            <!-- "Lyrics only" theme: a faint tint behind the footer controls -->
+            <Border x:Name="FooterBacking" Grid.RowSpan="2" Margin="-10,-6" CornerRadius="14" Background="#331C1C1E"
+                    Visibility="Collapsed" IsHitTestVisible="False" />
+
+            <StackPanel x:Name="FooterControls" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,12">
                 <!-- Shuffle: green with a dot when on, dimmed when Spotify doesn't offer it -->
                 <Button x:Name="ShuffleButton" Style="{StaticResource MediaButton}" Foreground="{StaticResource ModeOff}"
                         Click="OnShuffleClick" ToolTip="Shuffle">
@@ -631,7 +666,7 @@
                 </Button>
             </StackPanel>
 
-            <Grid Grid.Row="1">
+            <Grid x:Name="FooterScrub" Grid.Row="1">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
@@ -730,6 +765,18 @@
                     Padding="16,12,16,14" TextElement.Foreground="White"
                     TextElement.FontFamily="{StaticResource TextFont}">
                 <StackPanel>
+                    <TextBlock Text="Theme" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6" />
+                    <Border CornerRadius="9" Background="#1FFFFFFF" Padding="2">
+                        <UniformGrid Columns="2">
+                            <RadioButton x:Name="GlassThemeOption" Style="{StaticResource Segment}" GroupName="Theme"
+                                         Content="Glass" Tag="Glass" Checked="OnThemeChoice" />
+                            <RadioButton x:Name="LyricsOnlyThemeOption" Style="{StaticResource Segment}" GroupName="Theme"
+                                         Content="Lyrics only" Tag="LyricsOnly" Checked="OnThemeChoice" />
+                        </UniformGrid>
+                    </Border>
+
+                    <!-- Hidden in the "Lyrics only" theme, which has no glass to thin out -->
+                    <StackPanel x:Name="TransparencySection" Margin="0,14,0,0">
                     <Grid Margin="0,0,0,6">
                         <TextBlock Text="Transparency" FontSize="13" FontWeight="SemiBold" />
                         <TextBlock x:Name="TransparencyText" HorizontalAlignment="Right" FontSize="12"
@@ -742,6 +789,7 @@
                         <TextBlock Text="Clear" FontSize="11" HorizontalAlignment="Right"
                                    Foreground="{StaticResource SecondaryLabel}" />
                     </Grid>
+                    </StackPanel>
 
                     <Grid Margin="0,14,0,6">
                         <TextBlock Text="Text size" FontSize="13" FontWeight="SemiBold" />

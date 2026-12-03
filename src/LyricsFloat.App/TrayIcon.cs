@@ -29,6 +29,11 @@ public sealed class TrayIcon : IDisposable
         var reconnect = new Forms.ToolStripMenuItem("Reconnect now", null, (_, _) => window.RetryLyricsNow());
         menu.Items.Add(reconnect);
 
+        var theme = new Forms.ToolStripMenuItem("Theme");
+        foreach (var (label, value) in new[] { ("Glass", AppSettings.GlassTheme), ("Lyrics only", AppSettings.LyricsOnlyTheme) })
+            theme.DropDownItems.Add(new Forms.ToolStripMenuItem(label, null, (_, _) => window.Theme = value) { Tag = value });
+        menu.Items.Add(theme);
+
         var background = new Forms.ToolStripMenuItem("Transparency");
         foreach (var (label, value) in TransparencyChoices)
             background.DropDownItems.Add(new Forms.ToolStripMenuItem(label, null, (_, _) => window.Transparency = value) { Tag = value });
@@ -59,6 +64,9 @@ public sealed class TrayIcon : IDisposable
             reconnect.Visible = window.IsWaitingToRetry;
             autoStart.Checked = AutoStart.Enabled;
             autoHide.Checked = window.AutoHide;
+            foreach (Forms.ToolStripMenuItem item in theme.DropDownItems)
+                item.Checked = (string)item.Tag! == (settings.LyricsOnly ? AppSettings.LyricsOnlyTheme : AppSettings.GlassTheme);
+            background.Enabled = !settings.LyricsOnly; // there is no glass to thin out
             foreach (Forms.ToolStripMenuItem item in background.DropDownItems)
                 item.Checked = Math.Abs((double)item.Tag! - settings.Transparency) < 0.01;
         };

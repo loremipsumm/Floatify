@@ -44,7 +44,8 @@ Spotify only reports its playback position every 4–5 seconds, so the position 
 - **Hover** over the window to show its controls (they slide in one after another):
   - ⏮ ⏯ ⏭ : previous / play-pause / next track in Spotify
   - `−` / `+` : shift the lyrics timing by ±0.25 s, or ±2 s with **Shift** (remembered per song; the badge shows the offset, right-click it to reset)
-  - ⚙ : **Appearance** panel with *Transparency* (solid → clear liquid glass) and *Text size* sliders
+  - ⚙ : **Appearance** panel with *Theme* (**Glass** or **Lyrics only**), *Transparency* (solid → clear liquid glass) and *Text size*
+- **Lyrics only** theme drops the card entirely: just white, dark-outlined lyrics floating over your desktop, with small dark plates behind the controls while you hover. Switch in the ⚙ panel or the tray's *Theme* menu; it applies instantly.
   - 🔒 : **lock & click-through**. The window stops taking clicks and passes them to whatever is behind it
   - ✕ : hide the window
 - **Unlocking:** hover over the lyrics and click the **Unlock** button that appears at the top right. `Ctrl+Alt+L` and the tray menu work too.
@@ -53,7 +54,7 @@ Spotify only reports its playback position every 4–5 seconds, so the position 
 - **Scroll** with the mouse wheel to browse earlier or later lines. Following pauses while you browse; click **Sync** (or wait a few seconds) to return to the line being sung.
 - **Lyrics out of sync?** Right-click a line just as it's sung: Floatify works out the offset and saves it for that song.
 - The header shows the album cover, and Apple Music-style now-playing bars bounce while music plays. The scrubber shows elapsed and remaining time.
-- **Tray icon** (purple ♪): show/hide, lock, transparency presets (Solid/Normal/Frosted/Clear), reset position, start with Windows, and quit.
+- **Tray icon** (purple ♪): show/hide, lock, theme, transparency presets (Solid/Normal/Frosted/Clear), reset position, start with Windows, and quit.
 
 ### Reconnecting after connection problems
 
@@ -75,7 +76,7 @@ Connection failures are never cached, so a song that failed is looked up again t
 
 Everything is stored in `%LOCALAPPDATA%\Floatify\`:
 
-- `settings.json`: position, size, transparency, text size, lock state, auto-hide, per-song timing offsets
+- `settings.json`: position, size, theme, transparency, text size, lock state, auto-hide, per-song timing offsets
 - `lyrics\`: lyrics cache (songs with no lyrics found are looked up again after a day)
 - `app.log`: log for troubleshooting
 

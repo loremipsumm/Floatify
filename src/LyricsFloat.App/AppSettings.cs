@@ -29,6 +29,15 @@ public sealed class AppSettings
 
     public bool ClickThrough { get; set; }
 
+    public const string GlassTheme = "Glass";
+    public const string LyricsOnlyTheme = "LyricsOnly";
+
+    /// <summary>"Glass" (frosted card) or "LyricsOnly" (no background, just outlined text). Unknown values mean Glass.</summary>
+    public string Theme { get; set; } = GlassTheme;
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool LyricsOnly => Theme == LyricsOnlyTheme;
+
     /// <summary>Show the overlay only while Spotify is playing; hide it when Spotify closes or stays paused.</summary>
     public bool AutoHide { get; set; } = true;
 
